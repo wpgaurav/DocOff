@@ -1,4 +1,5 @@
 use chrono::Utc;
+use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fmt;
@@ -10,7 +11,7 @@ use std::process::{Command, Stdio};
 use std::str::FromStr;
 use std::sync::{Arc, Mutex};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
-use tauri::{Emitter, State};
+use tauri::{Emitter, Manager, State};
 use uuid::Uuid;
 use walkdir::WalkDir;
 
@@ -151,6 +152,7 @@ pub struct AppState {
     pub documents_dir: Arc<Mutex<String>>,
     pub settings: Arc<Mutex<AppSettings>>,
     pub terminals: Arc<Mutex<HashMap<String, TerminalSession>>>,
+    pub _watcher: Arc<Mutex<Option<RecommendedWatcher>>>,
 }
 
 // ---------------------------------------------------------------------------
@@ -551,15 +553,47 @@ fn list_tags(state: State<'_, AppState>) -> Vec<String> {
 
 #[tauri::command]
 fn list_folders(state: State<'_, AppState>) -> Vec<String> {
+    let docs_dir = state.documents_dir.lock().unwrap().clone();
+    let mut folder_set = std::collections::HashSet::new();
+
+    // Folders from documents
     let store = state.documents.lock().unwrap();
-    let mut folders: Vec<String> = store
-        .values()
-        .map(|d| d.folder.clone())
-        .collect::<std::collections::HashSet<String>>()
-        .into_iter()
-        .collect();
+    for doc in store.values() {
+        if !doc.folder.is_empty() {
+            folder_set.insert(doc.folder.clone());
+        }
+    }
+    drop(store);
+
+    // Folders from filesystem (top-level subdirectories)
+    let base = PathBuf::from(&docs_dir);
+    if let Ok(entries) = fs::read_dir(&base) {
+        for entry in entries.flatten() {
+            if entry.path().is_dir() {
+                if let Some(name) = entry.file_name().to_str() {
+                    if !name.starts_with('.') {
+                        folder_set.insert(name.to_string());
+                    }
+                }
+            }
+        }
+    }
+
+    let mut folders: Vec<String> = folder_set.into_iter().collect();
     folders.sort();
     folders
+}
+
+#[tauri::command]
+fn create_folder(name: String, state: State<'_, AppState>) -> Result<String, String> {
+    let name = name.trim().to_string();
+    if name.is_empty() {
+        return Err("Folder name cannot be empty".to_string());
+    }
+    let docs_dir = state.documents_dir.lock().unwrap().clone();
+    let folder_path = PathBuf::from(&docs_dir).join(&name);
+    ensure_dir_exists(&folder_path)?;
+    Ok(name)
 }
 
 #[tauri::command]
@@ -1002,18 +1036,113 @@ pub fn run() {
         map.insert(doc.id.clone(), doc);
     }
 
+    let documents_arc = Arc::new(Mutex::new(map));
+    let documents_dir_arc = Arc::new(Mutex::new(docs_dir.to_string_lossy().to_string()));
+
     let app_state = AppState {
-        documents: Arc::new(Mutex::new(map)),
-        documents_dir: Arc::new(Mutex::new(docs_dir.to_string_lossy().to_string())),
+        documents: documents_arc.clone(),
+        documents_dir: documents_dir_arc.clone(),
         settings: Arc::new(Mutex::new(settings)),
         terminals: Arc::new(Mutex::new(HashMap::new())),
+        _watcher: Arc::new(Mutex::new(None)),
     };
 
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(app_state)
-        .setup(|app| {
+        .setup(move |app| {
+            // --- File watcher: detect files added via Finder ---
+            let docs_for_watcher = documents_arc.clone();
+            let dir_for_watcher = documents_dir_arc.clone();
+            let app_handle = app.handle().clone();
+
+            let mut watcher = notify::recommended_watcher(
+                move |res: Result<Event, notify::Error>| {
+                    if let Ok(event) = res {
+                        let dominated_by_create = matches!(
+                            event.kind,
+                            EventKind::Create(_) | EventKind::Modify(_)
+                        );
+                        if !dominated_by_create {
+                            return;
+                        }
+
+                        let docs_dir = dir_for_watcher.lock().unwrap().clone();
+                        let base = PathBuf::from(&docs_dir);
+                        let mut changed = false;
+
+                        for path in &event.paths {
+                            // Skip hidden dirs / .docoff
+                            if path
+                                .strip_prefix(&base)
+                                .ok()
+                                .and_then(|rel| rel.to_str())
+                                .is_some_and(|s| s.starts_with('.'))
+                            {
+                                continue;
+                            }
+
+                            if !path.is_file() {
+                                continue;
+                            }
+
+                            let ext = path
+                                .extension()
+                                .and_then(|e| e.to_str())
+                                .unwrap_or("")
+                                .to_lowercase();
+
+                            // Only handle markdown files (non-md files need explicit import via drag-drop)
+                            if ext != "md" && ext != "markdown" {
+                                continue;
+                            }
+
+                            // Check if we already track this file
+                            {
+                                let store = docs_for_watcher.lock().unwrap();
+                                let path_str = path.to_string_lossy().to_string();
+                                if store.values().any(|d| d.file_path == path_str) {
+                                    continue;
+                                }
+                            }
+
+                            // Parse the file; if it lacks frontmatter, add it
+                            if let Some(mut doc) = parse_document_from_file(path) {
+                                // Derive folder from parent directory relative to docs_dir
+                                if let Ok(rel) = path.strip_prefix(&base) {
+                                    if let Some(parent) = rel.parent() {
+                                        let folder = parent.to_string_lossy().to_string();
+                                        if !folder.is_empty() {
+                                            doc.folder = folder;
+                                        }
+                                    }
+                                }
+
+                                // Write frontmatter back to the file
+                                let _ = write_document_to_disk(&doc);
+
+                                let mut store = docs_for_watcher.lock().unwrap();
+                                store.insert(doc.id.clone(), doc);
+                                changed = true;
+                            }
+                        }
+
+                        if changed {
+                            let _ = app_handle.emit("documents-changed", ());
+                        }
+                    }
+                },
+            )
+            .expect("Failed to create file watcher");
+
+            watcher
+                .watch(&docs_dir, RecursiveMode::Recursive)
+                .expect("Failed to watch documents directory");
+
+            // Store watcher to keep it alive
+            let state: State<AppState> = app.state();
+            *state._watcher.lock().unwrap() = Some(watcher);
             // Build macOS-native menu bar
             let new_doc = MenuItem::with_id(
                 app,
@@ -1080,6 +1209,7 @@ pub fn run() {
             delete_document,
             list_tags,
             list_folders,
+            create_folder,
             get_documents_by_tag,
             get_documents_by_folder,
             get_documents_by_status,

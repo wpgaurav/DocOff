@@ -1,18 +1,32 @@
-import { FolderOpen, FileText, ChevronRight } from "lucide-react";
+import { useState } from "react";
+import { FolderOpen, FileText, ChevronRight, Plus } from "lucide-react";
 import { useDocumentStore } from "../stores/documentStore";
 import { Document } from "../types";
 
 export default function FolderView() {
   const {
     documents,
+    folders,
     selectedFolder,
     setSelectedFolder,
     setActiveDocument,
     setView,
+    createFolder,
   } = useDocumentStore();
 
-  // Derive unique folders from documents
-  const folders = Array.from(new Set(documents.map((d) => d.folder))).sort();
+  const [showNewFolder, setShowNewFolder] = useState(false);
+  const [newFolderName, setNewFolderName] = useState("");
+
+  const handleCreateFolder = async () => {
+    if (newFolderName.trim()) {
+      const name = await createFolder(newFolderName.trim());
+      if (name) {
+        setSelectedFolder(name);
+      }
+      setNewFolderName("");
+      setShowNewFolder(false);
+    }
+  };
 
   const folderDocs = selectedFolder
     ? documents.filter((d) => d.folder === selectedFolder)
@@ -32,11 +46,37 @@ export default function FolderView() {
           {/* Folder list */}
           <div className="w-64 shrink-0">
             <div className="bg-content-secondary border border-border rounded-lg overflow-hidden">
-              <div className="px-4 py-3 border-b border-border bg-surface">
+              <div className="px-4 py-3 border-b border-border bg-surface flex items-center justify-between">
                 <h3 className="text-sm font-semibold text-text">
                   All Folders
                 </h3>
+                <button
+                  onClick={() => setShowNewFolder(!showNewFolder)}
+                  className="text-text-muted hover:text-accent transition-colors"
+                  title="New Folder"
+                >
+                  <Plus size={16} />
+                </button>
               </div>
+              {showNewFolder && (
+                <div className="px-4 py-2 border-b border-border">
+                  <input
+                    type="text"
+                    placeholder="Folder name..."
+                    value={newFolderName}
+                    onChange={(e) => setNewFolderName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") handleCreateFolder();
+                      if (e.key === "Escape") {
+                        setShowNewFolder(false);
+                        setNewFolderName("");
+                      }
+                    }}
+                    autoFocus
+                    className="w-full text-sm border border-border rounded px-2 py-1.5 bg-input-bg text-text outline-none focus:ring-1 focus:ring-accent placeholder-text-muted"
+                  />
+                </div>
+              )}
               {folders.length === 0 ? (
                 <div className="p-6 text-center">
                   <FolderOpen size={32} className="mx-auto text-text-faint mb-2" />

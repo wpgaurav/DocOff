@@ -179,9 +179,11 @@ function EditorPane({
   onDelete: (id: string) => Promise<void>;
   onBack: () => void;
 }) {
+  const { folders } = useDocumentStore();
   const [title, setTitle] = useState(doc.title);
   const [content, setContent] = useState(doc.content);
   const [status, setStatus] = useState<Status>(doc.status);
+  const [folder, setFolder] = useState(doc.folder);
   const [isTask, setIsTask] = useState(doc.isTask);
   const [tagsInput, setTagsInput] = useState(doc.tags.join(", "));
   const [activeTab, setActiveTab] = useState<"edit" | "preview">("edit");
@@ -193,9 +195,10 @@ function EditorPane({
     setTitle(doc.title);
     setContent(doc.content);
     setStatus(doc.status);
+    setFolder(doc.folder);
     setIsTask(doc.isTask);
     setTagsInput(doc.tags.join(", "));
-  }, [doc.id, doc.title, doc.content, doc.status, doc.isTask, doc.tags]);
+  }, [doc.id, doc.title, doc.content, doc.status, doc.folder, doc.isTask, doc.tags]);
 
   const save = useCallback(
     (updates?: Partial<Document>) => {
@@ -208,13 +211,14 @@ function EditorPane({
         title: updates?.title ?? title,
         content: updates?.content ?? content,
         status: updates?.status ?? status,
+        folder: updates?.folder ?? folder,
         isTask: updates?.isTask ?? isTask,
         tags: updates?.tags ?? tags,
         modified: new Date().toISOString(),
       };
       onUpdate(updatedDoc);
     },
-    [doc, title, content, status, isTask, tagsInput, onUpdate]
+    [doc, title, content, status, folder, isTask, tagsInput, onUpdate]
   );
 
   const debouncedSave = useCallback(
@@ -250,6 +254,11 @@ function EditorPane({
     const newIsTask = !isTask;
     setIsTask(newIsTask);
     save({ isTask: newIsTask });
+  };
+
+  const handleFolderChange = (newFolder: string) => {
+    setFolder(newFolder);
+    save({ folder: newFolder });
   };
 
   const handleBlur = () => {
@@ -340,17 +349,36 @@ function EditorPane({
           </div>
         </div>
 
-        {/* Tags input */}
-        <div className="mt-2 flex items-center gap-2">
-          <span className="text-xs text-text-muted">Tags:</span>
-          <input
-            type="text"
-            value={tagsInput}
-            onChange={(e) => setTagsInput(e.target.value)}
-            onBlur={handleBlur}
-            className="flex-1 text-sm text-text-secondary bg-transparent outline-none placeholder-text-muted"
-            placeholder="comma-separated tags..."
-          />
+        {/* Tags & Folder */}
+        <div className="mt-2 flex items-center gap-4">
+          <div className="flex items-center gap-2 flex-1">
+            <span className="text-xs text-text-muted">Tags:</span>
+            <input
+              type="text"
+              value={tagsInput}
+              onChange={(e) => setTagsInput(e.target.value)}
+              onBlur={handleBlur}
+              className="flex-1 text-sm text-text-secondary bg-transparent outline-none placeholder-text-muted"
+              placeholder="comma-separated tags..."
+            />
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-text-muted">Folder:</span>
+            <select
+              value={folder}
+              onChange={(e) => handleFolderChange(e.target.value)}
+              className="text-sm border border-border rounded-md px-2 py-0.5 bg-input-bg text-text outline-none focus:ring-1 focus:ring-accent"
+            >
+              {folders.map((f) => (
+                <option key={f} value={f}>
+                  {f}
+                </option>
+              ))}
+              {folder && !folders.includes(folder) && (
+                <option value={folder}>{folder}</option>
+              )}
+            </select>
+          </div>
         </div>
       </div>
 

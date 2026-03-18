@@ -29,6 +29,7 @@ interface DocumentState {
   updateDocument: (doc: Document) => Promise<void>;
   deleteDocument: (id: string) => Promise<void>;
   importFile: (filePath: string, targetFolder: string) => Promise<Document | undefined>;
+  createFolder: (name: string) => Promise<string | undefined>;
   setActiveDocument: (id: string | null) => void;
   setView: (view: View) => void;
   setSearchQuery: (query: string) => void;
@@ -149,6 +150,17 @@ export const useDocumentStore = create<DocumentState>((set, get) => ({
       return doc;
     } catch (error) {
       console.error("Failed to import file:", error);
+      return undefined;
+    }
+  },
+
+  createFolder: async (name: string) => {
+    try {
+      const folderName = await invoke<string>("create_folder", { name });
+      get().fetchFolders();
+      return folderName;
+    } catch (error) {
+      console.error("Failed to create folder:", error);
       return undefined;
     }
   },

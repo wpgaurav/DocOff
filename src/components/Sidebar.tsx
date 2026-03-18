@@ -42,6 +42,7 @@ export default function Sidebar() {
     searchQuery,
     setSearchQuery,
     createDocument,
+    createFolder,
     fetchTags,
     fetchFolders,
     showTerminal,
@@ -52,6 +53,8 @@ export default function Sidebar() {
   const [foldersExpanded, setFoldersExpanded] = useState(true);
   const [showNewDocInput, setShowNewDocInput] = useState(false);
   const [newDocTitle, setNewDocTitle] = useState("");
+  const [showNewFolderInput, setShowNewFolderInput] = useState(false);
+  const [newFolderName, setNewFolderName] = useState("");
 
   useEffect(() => {
     fetchTags();
@@ -63,6 +66,18 @@ export default function Sidebar() {
       createDocument(newDocTitle.trim());
       setNewDocTitle("");
       setShowNewDocInput(false);
+    }
+  };
+
+  const handleCreateFolder = async () => {
+    if (newFolderName.trim()) {
+      const name = await createFolder(newFolderName.trim());
+      if (name) {
+        setSelectedFolder(name);
+        setView("folders");
+      }
+      setNewFolderName("");
+      setShowNewFolderInput(false);
     }
   };
 
@@ -166,18 +181,46 @@ export default function Sidebar() {
 
         {/* Folders section */}
         <div>
-          <button
-            onClick={() => setFoldersExpanded(!foldersExpanded)}
-            className="w-full flex items-center gap-2 px-3 py-1.5 text-xs font-semibold text-text-muted uppercase tracking-wider hover:text-gray-300"
-          >
-            {foldersExpanded ? (
-              <ChevronDown size={12} />
-            ) : (
-              <ChevronRight size={12} />
-            )}
-            <FolderOpen size={12} />
-            Folders
-          </button>
+          <div className="flex items-center">
+            <button
+              onClick={() => setFoldersExpanded(!foldersExpanded)}
+              className="flex-1 flex items-center gap-2 px-3 py-1.5 text-xs font-semibold text-text-muted uppercase tracking-wider hover:text-gray-300"
+            >
+              {foldersExpanded ? (
+                <ChevronDown size={12} />
+              ) : (
+                <ChevronRight size={12} />
+              )}
+              <FolderOpen size={12} />
+              Folders
+            </button>
+            <button
+              onClick={() => setShowNewFolderInput(!showNewFolderInput)}
+              className="px-2 py-1 text-text-muted hover:text-gray-300 transition-colors"
+              title="New Folder"
+            >
+              <Plus size={12} />
+            </button>
+          </div>
+          {showNewFolderInput && (
+            <div className="ml-2 px-3 py-1">
+              <input
+                type="text"
+                placeholder="Folder name..."
+                value={newFolderName}
+                onChange={(e) => setNewFolderName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") handleCreateFolder();
+                  if (e.key === "Escape") {
+                    setShowNewFolderInput(false);
+                    setNewFolderName("");
+                  }
+                }}
+                autoFocus
+                className="w-full bg-sidebar-active text-gray-200 text-xs rounded px-2 py-1 outline-none focus:ring-1 focus:ring-accent placeholder-text-muted"
+              />
+            </div>
+          )}
           {foldersExpanded && (
             <div className="ml-2 space-y-0.5">
               {folders.length === 0 ? (

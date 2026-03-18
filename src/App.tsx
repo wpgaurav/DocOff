@@ -79,6 +79,18 @@ function App() {
     };
   }, [createDocument]);
 
+  // File watcher: refresh when files are added via Finder
+  useEffect(() => {
+    const unlisten = listen("documents-changed", () => {
+      fetchDocuments();
+      fetchTags();
+      fetchFolders();
+    });
+    return () => {
+      unlisten.then((fn) => fn());
+    };
+  }, [fetchDocuments, fetchTags, fetchFolders]);
+
   // Prevent browser default drag behavior (would navigate to the file)
   useEffect(() => {
     const prevent = (e: DragEvent) => e.preventDefault();
